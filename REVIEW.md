@@ -32,7 +32,7 @@ installs but fails at import.
 ## Always check
 1. Flag a change to a loop in `mkl_umath_loops.c.src` unless both paths are right: the MKL branch
    (above `VML_TRANSCEDENTAL_THRESHOLD`/`VML_ASM_THRESHOLD`/`VML_D_THRESHOLD`, contiguous,
-   `DISJOINT_OR_SAME` between the output and each input) and the scalar fallback below it.
+   `DISJOINT_OR_SAME` between the output and each vector input; a scalar read by value needs none) and the scalar fallback below it.
 2. Flag a fallback that differs from NumPy on special values. Bad: `out = in > 0 ? in : -in`
    (turns +NaN into -NaN). Good: `out = fabs(in)`.
 3. Flag an MKL function used where its semantics differ from NumPy (C-style `vRemainder` vs Python

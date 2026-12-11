@@ -24,7 +24,7 @@ guidance:
     process.
     1. Loops: every MKL path in mkl_umath_loops.c.src runs only above a size threshold
     (VML_TRANSCEDENTAL_THRESHOLD, VML_ASM_THRESHOLD, VML_D_THRESHOLD) and only when the operands are
-    contiguous and DISJOINT_OR_SAME; below it a scalar fallback runs. Check both paths. Flag a fallback
+    contiguous and each vector input is DISJOINT_OR_SAME with the output; below it a scalar fallback runs. Check both paths. Flag a fallback
     that differs from NumPy on NaN, +-inf or -0.0 (e.g. `x > 0 ? x : -x` flips +NaN; use fabs), a VML
     call without CHUNKED_VML_* for n > MKL_INT_MAX, and an MKL path taken without the overlap check.
     2. When MKL semantics differ from NumPy (C-style remainder vs Python floor-mod, no MKL equivalent),
@@ -60,7 +60,8 @@ guidance:
     - path: 'mkl_umath/src/mkl_umath_loops.*'
       instructions: >-
         Check the MKL branch and the scalar fallback separately. The MKL branch needs contiguity,
-        DISJOINT_OR_SAME between the output and each input and a CHUNKED_VML_* call. The fallback must match
+        DISJOINT_OR_SAME between the output and each vector input (a scalar operand read by value needs no check)
+        and a CHUNKED_VML_* call. The fallback must match
         NumPy for NaN sign, +-inf and -0.0, and clear the FP status where the existing loops do. A new
         or changed threshold must still be crossed by test_basic.py's size_mkl (8193, or 10**5+1 for
         add/subtract/multiply). A loop that keeps a NumPy-incompatible result is critical.
@@ -72,7 +73,8 @@ guidance:
         a ufunc or a type is a user-visible change that needs a CHANGELOG entry.
     - path: 'mkl_umath/src/_patch_numpy.pyx'
       instructions: >-
-        Check refcounts and that every malloc'd buffer is freed on each error path, with no double free
+        Check refcounts and that every malloc'd buffer whose ownership ends is freed on that error path (the patcher
+        may keep its buffers for a later retry), with no double free
         and no free of an uninitialized or already-released pointer after a failed patch (free(NULL) is fine). Saved original loops must survive until restore; patch/restore
         stay serialized by the lock and balanced per thread. Keep freethreading_compatible=True. Keep the
         deprecated aliases warning with DeprecationWarning. Changes reacting to a NumPy release must work
