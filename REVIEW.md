@@ -51,7 +51,8 @@ installs but fails at import.
    explicitly.
 8. Flag a new or changed MKL loop whose PR gives no timings against stock NumPy at several sizes, or a
    threading/build change with no measurement that performance is unchanged.
-9. Flag a `meson.build` change made on one compiler branch only, a flag moved out of the
+9. Flag a `meson.build` change that breaks or diverges from the other compiler branch (a compiler-specific fix,
+   such as the icx workaround, need not touch the other one), a flag moved out of the
    `cc.get_id().startswith('intel')` gate, a generated header or C file missing from the sources of the
    target that includes it, or loss of `-Dmkl_umath_loops_EXPORTS` or the `$ORIGIN` rpath link args.
 10. Flag error paths in C/Cython that leak or over-release: module objects created before
@@ -118,7 +119,8 @@ installs but fails at import.
   `maintenance/X.Y.x` carry their CHANGELOG entry back to `main`.
 
 ### Dependabot and pre-commit bumps
-- Nothing beyond a SHA/tag pin with its version comment. Do not post findings on these.
+- Check the SHA/tag pin and its version comment. Otherwise report only a concrete problem the bump causes (a
+  failing CI job, a hook that now rewrites or rejects files); no other findings.
 
 ## Do not report
 - Formatting and lint that pre-commit enforces: black, isort, flake8 (+docstrings, bugbear),

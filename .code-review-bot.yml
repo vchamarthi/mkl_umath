@@ -155,7 +155,8 @@ guidance:
         reopen ## [dev]. Backports to maintenance/ branches carry their CHANGELOG entry back to main.
     - path: '.pre-commit-config.yaml'
       instructions: >-
-        Dependabot bumps of hooks need no review beyond checking the rev is a tag or SHA. Keep the
+        Dependabot bumps of hooks: check the rev is a tag or SHA, and report only a concrete problem
+        the bump causes (a hook that now rewrites or rejects files). Keep the
         no-commit-to-branch guard on main and maintenance/.*.
     - path: '*AGENTS.md'
       instructions: >-
