@@ -8,7 +8,8 @@ installs but fails at import.
 
 ## Severity in this repository
 - **Critical**: a patched loop returns a result stock NumPy does not (wrong value, NaN sign, -0.0,
-  inf handling, dtype); an MKL VM call on overlapping or non-contiguous memory, or with `n` above
+  inf handling, dtype); an MKL VM call where an output partially overlaps an input (exact in-place, equal pointers, is allowed) or on
+  non-contiguous memory, or with `n` above
   `MKL_INT_MAX` without the `CHUNKED_VML_*` macros; a refcount, free or NULL error in
   `_patch_numpy.pyx` or `ufuncsmodule.c` that can crash the interpreter; patching that cannot be
   restored or leaves `is_patched()` wrong; removing a precision flag (`-fno-fast-math`,
@@ -31,7 +32,7 @@ installs but fails at import.
 ## Always check
 1. Flag a change to a loop in `mkl_umath_loops.c.src` unless both paths are right: the MKL branch
    (above `VML_TRANSCEDENTAL_THRESHOLD`/`VML_ASM_THRESHOLD`/`VML_D_THRESHOLD`, contiguous,
-   `DISJOINT_OR_SAME` on every operand pair) and the scalar fallback below it.
+   `DISJOINT_OR_SAME` between the output and each input) and the scalar fallback below it.
 2. Flag a fallback that differs from NumPy on special values. Bad: `out = in > 0 ? in : -in`
    (turns +NaN into -NaN). Good: `out = fabs(in)`.
 3. Flag an MKL function used where its semantics differ from NumPy (C-style `vRemainder` vs Python
@@ -55,7 +56,7 @@ installs but fails at import.
    target that includes it, or loss of `-Dmkl_umath_loops_EXPORTS` or the `$ORIGIN` rpath link args.
 10. Flag error paths in C/Cython that leak or over-release: module objects created before
     `import_array()`/`import_umath()` (they `return NULL`), decref of borrowed references, `free` of a
-    buffer never allocated after a failed patch.
+    pointer never initialized or already released after a failed patch (`free(NULL)` is fine).
 11. Flag a recipe or `pyproject.toml` change that loosens the NumPy floor below the NumPy the
     extension was built against, hardcodes a version the git tag or `[tool.gh-ci.pin-compatible]`
     should supply, or adds/removes a run dependency without matching what the libraries link.

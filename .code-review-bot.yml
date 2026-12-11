@@ -1,7 +1,7 @@
 # .code-review-bot.yml for IntelPython/mkl_umath
 # Curated from the repository's history (merged PRs #98-#312, maintainer review threads,
 # owner AGENTS.md files, CONTRIBUTING.md, the PR template and the workflows), not from a template.
-# Evidence for every rule: EVIDENCE.md next to this file. The owner AGENTS.md files already reach
+# Evidence for every rule: in the pull request that added this file. The owner AGENTS.md files already reach
 # the reviewer, so this file only adds review judgement.
 
 reviews:
@@ -15,7 +15,7 @@ reviews:
 
 # scope.exclude is left out on purpose: the tree has no lock or generated files, and the only
 # vendored files (_vendored/conv_template.py, _vendored/process_src_template.py) run in every build
-# to expand the loop templates, so a change to them must be seen. See CONFLICTS.md.
+# to expand the loop templates, so a change to them must be seen. (Reasoning: same pull request.)
 
 guidance:
   instructions: |
@@ -60,7 +60,7 @@ guidance:
     - path: 'mkl_umath/src/mkl_umath_loops.*'
       instructions: >-
         Check the MKL branch and the scalar fallback separately. The MKL branch needs contiguity,
-        DISJOINT_OR_SAME on every input/output pair and a CHUNKED_VML_* call. The fallback must match
+        DISJOINT_OR_SAME between the output and each input and a CHUNKED_VML_* call. The fallback must match
         NumPy for NaN sign, +-inf and -0.0, and clear the FP status where the existing loops do. A new
         or changed threshold must still be crossed by test_basic.py's size_mkl (8193, or 10**5+1 for
         add/subtract/multiply). A loop that keeps a NumPy-incompatible result is critical.
@@ -72,8 +72,8 @@ guidance:
         a ufunc or a type is a user-visible change that needs a CHANGELOG entry.
     - path: 'mkl_umath/src/_patch_numpy.pyx'
       instructions: >-
-        Check refcounts and that every malloc'd buffer is freed on each error path, with no free of a
-        NULL buffer after a failed patch. Saved original loops must survive until restore; patch/restore
+        Check refcounts and that every malloc'd buffer is freed on each error path, with no double free
+        and no free of an uninitialized or already-released pointer after a failed patch (free(NULL) is fine). Saved original loops must survive until restore; patch/restore
         stay serialized by the lock and balanced per thread. Keep freethreading_compatible=True. Keep the
         deprecated aliases warning with DeprecationWarning. Changes reacting to a NumPy release must work
         on every NumPy 2.x the package allows.
