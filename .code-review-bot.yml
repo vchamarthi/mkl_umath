@@ -1,0 +1,193 @@
+# .code-review-bot.yml for IntelPython/mkl_umath
+# Curated from the repository's history (merged PRs #98-#312, maintainer review threads,
+# owner AGENTS.md files, CONTRIBUTING.md, the PR template and the workflows), not from a template.
+# Evidence for every rule: in the pull request that added this file. The owner AGENTS.md files already reach
+# the reviewer, so this file only adds review judgement.
+
+reviews:
+  enabled: true
+  automatic: true
+  drafts: false                 # drafts are reviewed when someone asks
+  base_branches:                # 188 of 200 merged PRs target main; backports go to maintenance/X.Y.x
+    - '^main$'
+    - '^maintenance/'
+  profile: chill
+
+# scope.exclude is left out on purpose: the tree has no lock or generated files, and the only
+# vendored files (_vendored/conv_template.py, _vendored/process_src_template.py) run in every build
+# to expand the loop templates, so a change to them must be seen. (Reasoning: same pull request.)
+
+guidance:
+  instructions: |
+    mkl_umath swaps oneMKL VM loops into NumPy's own ufuncs at runtime. A patched loop must give the
+    result stock NumPy gives; a wrong number here is silent and global for every NumPy user in the
+    process.
+    1. Loops: every MKL path in mkl_umath_loops.c.src runs only above a size threshold
+    (VML_TRANSCEDENTAL_THRESHOLD, VML_ASM_THRESHOLD, VML_D_THRESHOLD) and only when the operands are
+    contiguous and each vector input is DISJOINT_OR_SAME with the output; below it a scalar fallback runs. Check both paths. Flag a fallback
+    that differs from NumPy on NaN, +-inf or -0.0 (e.g. `x > 0 ? x : -x` flips +NaN; use fabs), a VML
+    call without CHUNKED_VML_* for n > MKL_INT_MAX, and an MKL path taken without the overlap check.
+    2. When MKL semantics differ from NumPy (C-style remainder vs Python floor-mod, no MKL equivalent),
+    the accepted fix is to drop the loop so NumPy's own runs, not to approximate it.
+    3. Every type signature in generate_umath.py must match a loop NumPy already has for that ufunc,
+    or patch_numpy_umath() raises RuntimeError. Adding a ufunc touches four hand-kept lists:
+    generate_umath.py defdict, mkl_umath_loops.{c,h}.src, ufunc_docstrings_numpy2.py, and the import
+    plus __all__ in __init__.py. Flag a PR that touches fewer.
+    4. Public API: patch_numpy_umath, restore_numpy_umath, is_patched, the mkl_umath() context manager,
+    and the deprecated use_in_numpy/restore aliases stay exported, in __all__ and tested. A removal or
+    rename of an API, a build option (meson.options) or a CLI flag needs a deprecation path or an
+    explicit CHANGELOG note on user impact.
+    5. A bug fix needs a regression test that fails without it, at the size that reaches the fixed path
+    (100 for the fallback, above the threshold for MKL). A loop or packaging change with no test or
+    measurement evidence in the PR description is a finding; a new MKL loop needs timings at several
+    sizes against stock NumPy.
+    6. User-visible changes need a CHANGELOG.md entry under `## [dev]` with a gh-NNN link. Flag an entry
+    that lands inside an already released [X.Y.Z] section after a rebase.
+    7. meson.build has a GCC-syntax and an MSVC-syntax branch; a flag added, removed or moved in one
+    must be checked in the other. Precision flags (-fno-fast-math, -fimf-precision=high,
+    -fprotect-parens, /fp:precise, /Qimf-precision=high, /Qprotect-parens) and hardening flags never
+    leave; Intel-only flags stay behind cc.get_id().startswith('intel').
+    8. Both extensions stay free-threading compatible (freethreading_compatible=True,
+    Py_MOD_GIL_NOT_USED). Patching is reversible and balanced per thread; the patch lock does not make
+    patching safe alongside NumPy calls in other threads.
+    9. A docs or AGENTS.md change must match the current tree: file names, workflow names, branch
+    (main, not master), flags and commands. Flag a code or CI change that leaves such a doc stale.
+    Do not report: formatting that pre-commit enforces (black, isort, flake8, clang-format,
+    cython-lint, codespell, actionlint, zizmor); "no tests added" on CI, workflow, config or docs-only
+    PRs; guards for states the code makes impossible (a NumPy ufunc with zero args, zero loop types);
+    causes of a failing Intel-internal "CI" check whose log is not visible.
+  path_instructions:
+    - path: 'mkl_umath/src/mkl_umath_loops.*'
+      instructions: >-
+        Check the MKL branch and the scalar fallback separately. The MKL branch needs contiguity,
+        DISJOINT_OR_SAME between the output and each vector input (a scalar operand read by value needs no check)
+        and a CHUNKED_VML_* call. The fallback must match
+        NumPy for NaN sign, +-inf and -0.0, and clear the FP status where the existing loops do. A new
+        or changed threshold must still be crossed by test_basic.py's size_mkl (8193, or 10**5+1 for
+        add/subtract/multiply). A loop that keeps a NumPy-incompatible result is critical.
+    - path: 'mkl_umath/generate_umath.py'
+      instructions: >-
+        Each defdict signature must have a matching loop in NumPy's ufunc of the same name, or
+        patching raises RuntimeError. A new ufunc also needs its loop in mkl_umath_loops.{c,h}.src, its
+        docstring in ufunc_docstrings_numpy2.py and its import and __all__ entry in __init__.py. Removing
+        a ufunc or a type is a user-visible change that needs a CHANGELOG entry.
+    - path: 'mkl_umath/src/_patch_numpy.pyx'
+      instructions: >-
+        Check refcounts and that every malloc'd buffer whose ownership ends is freed on that error path (the patcher
+        may keep its buffers for a later retry), with no double free
+        and no free of an uninitialized or already-released pointer after a failed patch (free(NULL) is fine). Saved original loops must survive until restore; patch/restore
+        stay serialized by the lock and balanced per thread. Keep freethreading_compatible=True. Keep the
+        deprecated aliases warning with DeprecationWarning. Changes reacting to a NumPy release must work
+        on every NumPy 2.x the package allows.
+    - path: 'mkl_umath/src/ufuncsmodule.*'
+      instructions: >-
+        Module init: import_array()/import_umath() are macros that return NULL, so they must run before
+        PyModule_Create or the module leaks. Do not decref borrowed references (PyModule_GetDict). Keep
+        Py_MOD_GIL_NOT_USED. Every error path after an allocation must release it.
+    - path: 'mkl_umath/__init__.py'
+      instructions: >-
+        Every public ufunc and patching function stays imported and in __all__, including the deprecated
+        use_in_numpy and restore aliases. _init_helper must stay the first import (Windows DLL path).
+    - path: 'mkl_umath/patch.py'
+      instructions: >-
+        Persistent patching writes a .pth file: install, status and uninstall must be symmetric and
+        uninstall must leave no file behind. Changes need a matching test in test_cli.py.
+    - path: 'mkl_umath/__main__.py'
+      instructions: >-
+        The python -m mkl_umath CLI flags (--patch install/status/uninstall, --with-numpy-patch) are
+        public; renaming one needs a deprecation or CHANGELOG note. Changes need a test in test_cli.py.
+    - path: 'mkl_umath/*doc*.py'
+      instructions: >-
+        Docstrings are edited in ufunc_docstrings_numpy2.py and turned into _umath_doc_generated.h at
+        build time. Keys must be the numpy._core.umath names the generator expects; test_docstring fails
+        on an unexpanded DOC_ macro.
+    - path: 'mkl_umath/tests/*'
+      instructions: >-
+        A regression test must fail without the fix and use the size that reaches the fixed path. Tests
+        that patch NumPy must restore in the same thread (try/finally or the mkl_umath() context manager).
+        No timing assertions. Compare against stock NumPy, and test NaN/inf/-0.0 explicitly when the fix
+        is about them (np.allclose alone does not check NaN sign).
+    - path: 'meson.*'
+      instructions: >-
+        Check both the GCC-syntax and MSVC-syntax branches: flags lost on one side, warning flags,
+        precision and hardening flags. Generated sources need their custom_target in the sources that
+        include them. Keep -Dmkl_umath_loops_EXPORTS on the shared library, the $ORIGIN rpath link_args
+        and probe-gated compiler workarounds. A new top-level module must be added to py.install_sources.
+        A renamed option needs a CHANGELOG note.
+    - path: 'pyproject.toml'
+      instructions: >-
+        numpy >=2 at build and run time must stay consistent with conda-recipe/meta.yaml. Wheel runtime
+        floors come from [tool.gh-ci.pin-compatible] and the pinned icx, not hardcoded versions. Check
+        that auditwheel/delvewheel excludes still match the libraries the wheels load from runtime wheels.
+    - path: 'conda-recipe/*'
+      instructions: >-
+        The recipe mirrors conda-forge/mkl_umath-feedstock: flag differences not called out in the PR.
+        Version comes from GIT_DESCRIBE_TAG, never hardcoded. Watch overlinking/overdepending: a
+        dependency added or removed must match what the built libraries link. Keep CL=/fp:precise on
+        Windows and one python version per line in conda_build_config.yaml (ci/matrix.py reads it).
+    - path: '.github/workflows/*'
+      instructions: >-
+        Actions pinned to a full SHA with a version comment, least-privilege permissions,
+        persist-credentials: false. Branch filters name main, not master. Flag steps that can pass
+        without running (a Windows .bat call without CALL, a skipped test job). Flag a docs claim about
+        CI coverage the workflow does not back.
+    - path: 'ci/*'
+      instructions: >-
+        intel-ci.yml's matrix comes from ci/matrix.py reading conda_build_config.yaml and the pyproject
+        classifiers. Check that build and test jobs still run for every matrix leg and that ci/README.md
+        stays true for what the scripts do.
+    - path: 'benchmarks/*'
+      instructions: >-
+        Benchmarks must measure ufuncs mkl_umath implements, not linear algebra or ufuncs it does not
+        patch. Inputs seeded, warmup in setup. Changing the thread default or warmup invalidates past
+        results and must be stated. Patch only mkl_umath.
+    - path: '_vendored/*'
+      instructions: >-
+        Copied from NumPy's numpy/_build_utils. Changes should be minimal and match upstream; no
+        refactors. Any change affects every expanded .src template, so check the generated output.
+    - path: 'CHANGELOG.md'
+      instructions: >-
+        New entries go under ## [dev] in the matching Keep a Changelog section with a gh-NNN link.
+        Released sections are not edited, except in a release or backport PR.
+    - path: 'mkl_umath/_version.py'
+      instructions: >-
+        Release PRs bump the version and rename ## [dev] in CHANGELOG.md in the same PR; dev-cycle PRs
+        reopen ## [dev]. Backports to maintenance/ branches carry their CHANGELOG entry back to main.
+    - path: '.pre-commit-config.yaml'
+      instructions: >-
+        Dependabot bumps of hooks: check the rev is a tag or SHA, and report only a concrete problem
+        the bump causes (a hook that now rewrites or rejects files). Keep the
+        no-commit-to-branch guard on main and maintenance/.*.
+    - path: '*AGENTS.md'
+      instructions: >-
+        Check every path, file name, command, flag and workflow name against the tree. Do not restate
+        rules from other AGENTS.md files; flag contradictions between them.
+
+conversation:
+  ask: true
+  learnings: true
+
+approval:
+  enabled: false                # INACTIVE: the owners have not agreed to bot approval
+  classes: [docs]               # when turned on: documentation-only changes only
+  max_changed_lines: 200
+  never_paths:                  # build, CI, C extension, packaging and release files always need a person
+    - '.github/*'
+    - 'ci/*'
+    - 'meson.build'
+    - 'meson.options'
+    - 'pyproject.toml'
+    - 'conda-recipe/*'
+    - 'mkl_umath/src/*'
+    - 'mkl_umath/generate_umath*.py'
+    - 'mkl_umath/_version.py'
+    - '_vendored/*'
+    - '.pre-commit-config.yaml'
+    - '.clang-format'
+    - '.flake8'
+    - '.gitattributes'
+  skip_authors:
+    - 'dependabot[bot]'
+    - 'github-actions[bot]'
+  outside_contributors: false
+  self_resolved_threads: false
